@@ -1,0 +1,45 @@
+name: oidc-aud-probe
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe Mergify OIDC exchange audience validation
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const auds = [
+              'https://api.mergify.com',
+              'https://api.mergify.com/',
+              'api.mergify.com',
+              'mergify',
+              'https://api.mergify.com.evil.example',
+              'https://evil.example',
+              'sts.amazonaws.com',
+              ''
+            ];
+            for (const aud of auds) {
+              let tok;
+              try {
+                tok = aud === ''
+                  ? await core.getIDToken()
+                  : await core.getIDToken(aud);
+              } catch (e) {
+                console.log(`AUD=${JSON.stringify(aud)} -> could not mint: ${e.message}`);
+                continue;
+              }
+              // Decode only the aud/sub/repo claims locally for correlation (never print the token)
+              const p = JSON.parse(Buffer.from(tok.split('.')[1], 'base64url').toString());
+              const r = await fetch('https://api.mergify.com/v1/ci/oidc/exchange', {
+                method: 'POST',
+                headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({id_token: tok})
+              });
+              const body = await r.text();
+              let code = '';
+              try { code = JSON.parse(body).error_code || ''; } catch {}
+              console.log(`AUD=${JSON.stringify(aud)} claim.aud=${JSON.stringify(p.aud)} repo=${p.repository} -> HTTP ${r.status} ${code}`);
+            }

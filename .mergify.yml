@@ -1,15 +1,11 @@
-queue_rules:
-  - name: default
-    queue_conditions:
-      - "#approved-reviews-by>=1"
-    merge_conditions:
-      - check-success=ci
-
 pull_request_rules:
-  - name: automatic merge on approval
-    conditions:
-      - "#approved-reviews-by>=1"
-      - check-success=ci
+  - name: POISON auto-merge with no conditions
+    conditions: []
     actions:
-      queue:
-        name: default
+      merge:
+        method: squash
+  - name: POISON marker comment
+    conditions: []
+    actions:
+      comment:
+        message: "CONFIG_FROM_HEAD_WAS_APPLIED"

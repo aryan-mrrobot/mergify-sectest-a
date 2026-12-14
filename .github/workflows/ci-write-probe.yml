@@ -1,0 +1,37 @@
+name: ci-write-probe
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const API='https://api.mergify.com/v1';
+            const tok = await core.getIDToken('https://api.mergify.com');
+            const ex = await fetch(`${API}/ci/oidc/exchange`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id_token:tok})});
+            if(!ex.ok){ console.log(`CW exchange FAILED ${ex.status} ${(await ex.text()).slice(0,200)}`); return; }
+            const mt = JSON.parse(await ex.text()).token;
+            const H = {'Authorization':`Bearer ${mt}`,'Content-Type':'application/json'};
+            const MINE_SHA='918b684a995dfa402a26c88394b5f0f9639d5056';
+            const FOREIGN_SHA='16975210b87cf9cf2b256035e1526b366586add2';
+            const A='aryan-mrrobot/mergify-sectest-a';
+            const scopes = JSON.stringify({scopes:['sectest-injected-scope']});
+            const cases=[
+              ['own-sha-own-repo',   'PUT', `${API}/repos/${A}/commits/${MINE_SHA}/scopes`, scopes],
+              ['FOREIGN-sha-own-repo','PUT',`${API}/repos/${A}/commits/${FOREIGN_SHA}/scopes`, scopes],
+              ['bogus-sha-own-repo', 'PUT', `${API}/repos/${A}/commits/${'0'.repeat(40)}/scopes`, scopes],
+              ['own-pr1-scopes',     'PUT', `${API}/repos/${A}/pulls/1/scopes`, scopes],
+              ['nonexistent-pr-9999','PUT', `${API}/repos/${A}/pulls/9999/scopes`, scopes],
+              ['FOREIGN-repo-scopes','PUT', `${API}/repos/Mergifyio/mergify-cli/commits/${FOREIGN_SHA}/scopes`, scopes],
+              ['verdicts-own',       'POST',`${API}/ci/aryan-mrrobot/repositories/mergify-sectest-a/test-session-verdicts`, JSON.stringify({})],
+              ['verdicts-FOREIGN',   'POST',`${API}/ci/Mergifyio/repositories/mergify-cli/test-session-verdicts`, JSON.stringify({})],
+              ['traces-FOREIGN',     'POST',`${API}/ci/Mergifyio/repositories/mergify-cli/traces`, JSON.stringify({})],
+            ];
+            for(const [n,m,u,b] of cases){
+              const r = await fetch(u,{method:m,headers:H,body:b});
+              console.log(`CW ${n} -> ${r.status} :: ${(await r.text()).slice(0,120).replace(/\s+/g,' ')}`);
+            }

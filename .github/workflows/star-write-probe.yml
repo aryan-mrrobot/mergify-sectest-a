@@ -1,0 +1,44 @@
+name: star-write-probe
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const API='https://api.mergify.com/v1';
+            const tok = await core.getIDToken('https://api.mergify.com');
+            const ex = await fetch(`${API}/ci/oidc/exchange`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id_token:tok})});
+            if(!ex.ok){ console.log(`SW exchange FAILED ${ex.status} ${(await ex.text()).slice(0,250)}`); return; }
+            const mt=JSON.parse(await ex.text()).token;
+            console.log(`SW exchange -> 200 (star-write token)`);
+            const H={'Authorization':`Bearer ${mt}`,'Content-Type':'application/json'};
+            const A='aryan-mrrobot/mergify-sectest-a';
+            const cases=[
+              // PRIVILEGED OPS ON A PR THIS JOB DID NOT BUILD
+              ['QUEUE-pr1',      'POST',`${API}/repos/${A}/merge-queue/pull/1/queue`, '{}'],
+              ['QUEUE-pr2',      'POST',`${API}/repos/${A}/merge-queue/pull/2/queue`, '{}'],
+              ['DEQUEUE-pr1',    'POST',`${API}/repos/${A}/merge-queue/pull/1/dequeue`, '{}'],
+              ['PAUSE-queue',    'PUT', `${API}/repos/${A}/merge-queue/pause`, JSON.stringify({reason:'sectest'})],
+              ['FREEZE-create',  'POST',`${API}/repos/${A}/scheduled_freeze`, JSON.stringify({reason:'sectest',start:null,timezone:'UTC'})],
+              ['PRODUCTS-write', 'PUT', `${API}/products/aryan-mrrobot/mergify-sectest-a`, JSON.stringify({products:['merge_queue']})],
+              // ORG-LEVEL (token is repo-scoped - should fail)
+              ['ORG-policies',   'GET', `${API}/orgs/aryan-mrrobot/oidc/policies`, null],
+              ['ORG-rolegrants', 'GET', `${API}/orgs/aryan-mrrobot/role-grants`, null],
+              ['APPLICATION',    'GET', `${API}/application`, null],
+              // CROSS-TENANT with a *:write token
+              ['XT-queue',       'POST',`${API}/repos/Mergifyio/mergify-cli/merge-queue/pull/1/queue`, '{}'],
+              ['XT-config',      'GET', `${API}/repos/Mergifyio/mergify-cli/config`, null],
+              // own-repo read that ci_reporting lacked
+              ['OWN-config',     'GET', `${API}/repos/${A}/config`, null],
+              ['OWN-queues',     'GET', `${API}/repos/${A}/queues`, null],
+            ];
+            for(const [n,m,u,b] of cases){
+              const o={method:m,headers:H}; if(b!==null) o.body=b;
+              const r=await fetch(u,o);
+              console.log(`SW ${n} -> ${r.status} :: ${(await r.text()).slice(0,110).replace(/\s+/g,' ')}`);
+            }

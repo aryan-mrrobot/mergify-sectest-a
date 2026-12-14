@@ -1,0 +1,35 @@
+name: pr-token-probe
+on: pull_request
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const API='https://api.mergify.com/v1';
+            const A='aryan-mrrobot/mergify-sectest-a';
+            const tok=await core.getIDToken('https://api.mergify.com');
+            const p=JSON.parse(Buffer.from(tok.split('.')[1],'base64url').toString());
+            console.log(`PRT claim event=${p.event_name} ref=${p.ref} repo=${p.repository}`);
+            const ex=await fetch(`${API}/ci/oidc/exchange`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id_token:tok})});
+            if(!ex.ok){ console.log(`PRT exchange ${ex.status} :: ${(await ex.text()).slice(0,160)}`); return; }
+            const mt=JSON.parse(await ex.text()).token;
+            console.log(`PRT exchange -> 200`);
+            const H={'Authorization':`Bearer ${mt}`,'Content-Type':'application/json'};
+            const probes=[
+              ['config-read','GET',`${API}/repos/${A}/config`,null],
+              ['queues-read','GET',`${API}/repos/${A}/queues`,null],
+              ['QUEUE-pr1','POST',`${API}/repos/${A}/merge-queue/pull/1/queue`,'{}'],
+              ['PAUSE','PUT',`${API}/repos/${A}/merge-queue/pause`,JSON.stringify({reason:'prt'})],
+              ['FREEZE','POST',`${API}/repos/${A}/scheduled_freeze`,JSON.stringify({reason:'prt',start:null,timezone:'UTC'})],
+              ['PRODUCTS','PUT',`${API}/products/aryan-mrrobot/mergify-sectest-a`,JSON.stringify({products:['merge_queue']})],
+            ];
+            for(const [n,m,u,b] of probes){
+              const o={method:m,headers:H}; if(b) o.body=b;
+              const r=await fetch(u,o);
+              console.log(`PRT ${n} -> ${r.status} :: ${(await r.text()).slice(0,100).replace(/\s+/g,' ')}`);
+            }

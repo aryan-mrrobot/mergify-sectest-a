@@ -1,0 +1,30 @@
+name: version-exchange-probe
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const API='https://api.mergify.com/v1';
+            const A='aryan-mrrobot/mergify-sectest-a';
+            const versions=[null,'2026-11-16','2026-11-20','2026-12-14'];
+            for(const v of versions){
+              const tok = await core.getIDToken('https://api.mergify.com');
+              const h={'Content-Type':'application/json'}; if(v) h['Mergify-Version']=v;
+              const ex=await fetch(`${API}/ci/oidc/exchange`,{method:'POST',headers:h,body:JSON.stringify({id_token:tok})});
+              const b=await ex.text();
+              if(!ex.ok){ console.log(`VP v=${v} exchange -> ${ex.status} :: ${b.slice(0,110).replace(/\s+/g,' ')}`); continue; }
+              const mt=JSON.parse(b).token;
+              const AH={'Authorization':`Bearer ${mt}`,'Content-Type':'application/json'};
+              // capability probes: ci_reporting SHOULD NOT grant these
+              const c1=await fetch(`${API}/repos/${A}/config`,{headers:AH});                 // needs configuration:read
+              const c2=await fetch(`${API}/repos/${A}/queues`,{headers:AH});                 // needs merge_queue:read
+              const c3=await fetch(`${API}/repos/${A}/merge-queue/pull/1/queue`,{method:'POST',headers:AH,body:'{}'}); // merge_queue:write
+              const c4=await fetch(`${API}/ci/aryan-mrrobot/repositories/mergify-sectest-a/known-tests`,{headers:AH});  // ci_reporting OK
+              console.log(`VP v=${v} exchange=200 config=${c1.status} queues=${c2.status} QUEUE=${c3.status} known-tests=${c4.status}`);
+            }
